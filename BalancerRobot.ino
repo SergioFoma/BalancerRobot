@@ -12,6 +12,8 @@ float K_I = 0;
 float K_D = 0;
 #define DEAD_ZONE_OF_MOTORS 30
 
+float current_angle = 0;
+
 WebServer server(80);
 
 const char index_html[] PROGMEM = R"rawliteral(
@@ -22,28 +24,32 @@ const char index_html[] PROGMEM = R"rawliteral(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     body { font-family: sans-serif; text-align: center; margin-top: 30px; }
-    input { width: 80%; max-width: 400px; margin: 15px 0; }
+    input { width: 120px; font-size: 18px; text-align: center; margin: 10px 0; }
   </style>
 </head>
 <body>
   <h2>PID</h2>
   <div>P: <span id="vp">40</span><br>
-    <input type="range" min="0" max="150" step="0.5" value="40" oninput="upd('p', this.value)">
+    <input type="number" step="any" value="40" onchange="upd('p', this.value)">
   </div>
   <div>I: <span id="vi">0</span><br>
-    <input type="range" min="0" max="20" step="0.05" value="0" oninput="upd('i', this.value)">
+    <input type="number" step="any" value="0" onchange="upd('i', this.value)">
   </div>
   <div>D: <span id="vd">0</span><br>
-    <input type="range" min="0" max="4000" step="10" value="0" oninput="upd('d', this.value)">
+    <input type="number" step="any" value="0" onchange="upd('d', this.value)">
   </div>
   <div>Angle: <span id="va">-8</span><br>
-    <input type="range" min="-25" max="25" step="0.1" value="-8" oninput="upd('a', this.value)">
+    <input type="number" step="any" value="-8" onchange="upd('a', this.value)">
   </div>
+  <h3 style="margin-top: 25px;">Current angle: <span id="cur">0</span></h3>
   <script>
     function upd(param, val) {
       document.getElementById('v' + param).innerText = val;
       fetch('/set?' + param + '=' + val);
     }
+    setInterval(() => {
+      fetch('/angle').then(r => r.text()).then(t => document.getElementById('cur').innerText = t);
+    }, 200);
   </script>
 </body>
 </html>
@@ -67,7 +73,7 @@ float GetSpeedFromAngle(float current_angle) {
     previos_angle_error = angle_error;
     prev_time = now_time;
 
-    float motor_speed = -(proportional_component + integral_component + derivative_component);                            // минус необходим из-за инверсии пинов моторов
+    float motor_speed = (proportional_component + integral_component + derivative_component);                            // минус необходим из-за инверсии пинов моторов
     if (abs(motor_speed) < DEAD_ZONE_OF_MOTORS) {                                                                         // если (|motor_speed| < DEAD_ZONE_OF_MOTORS), просто выключаем мотор, он всё равно не будет крутиться
         return 0;                                                                                                         //
     }                                                                                                                     //
@@ -91,6 +97,9 @@ void setup() {
     if (server.hasArg("a")) IDEAL_ANGLE = server.arg("a").toFloat();
     server.send(200, "text/plain", "OK");
   });
+  server.on("/angle", []() {
+    server.send(200, "text/plain", String(current_angle, 2));
+  });
   server.begin(); 
   
   SetupMotors();
@@ -103,7 +112,7 @@ void setup() {
 void loop() {
     server.handleClient();
 
-    float current_angle = calculateAngles();
+    current_angle = calculateAngles();
     float motor_speed = GetSpeedFromAngle(current_angle);
 
     Serial.print(current_angle);
