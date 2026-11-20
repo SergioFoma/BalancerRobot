@@ -1,39 +1,34 @@
 #pragma once
 
-// --- СТРУКТУРЫ ДАННЫХ ДАТЧИКА ---
-struct Vector3 {
-  float x, y, z; 
-};
+#include <Arduino.h>
 
-struct sensors_event_t {
-  Vector3 acceleration;
-  Vector3 gyro;
-};
+// ==========================================
+// MPU6500
+// ==========================================
 
-// Базовый класс сенсора
-class Adafruit_Sensor {
-public:
-    virtual void getEvent(sensors_event_t* event) = 0;
-    virtual void printSensorDetails() = 0;
-    virtual ~Adafruit_Sensor() {}
-};
+// Инициализация датчика и калибровка нуля гироскопа.
+// При ошибке возвращает false, причина выводится в Serial.
+bool gyroInit(uint16_t calibrateMs = 3000);
 
-// --- ОБЪЯВЛЕНИЯ ФУНКЦИЙ ---
-void gyroInit();
-void calibrateIMU(int calibrateTime);
+// Повторная калибровка нуля гироскопа.
+// Робот во время калибровки должен стоять неподвижно.
+// Возвращает false, если не удалось прочитать датчик.
+bool calibrateIMU(uint16_t calibrateMs = 3000);
+
+// Чтение датчика и расчёт угла наклона (в градусах).
+// При ошибке I2C возвращает последнее корректное значение.
 float calculateAngles();
-void kalmanFilter(float &kalmanState, float &kalmanUncertainty, float kalmanInput, float kalmanMeasurement, float accelUncertainty, float gyroUncertainty, float timeStepMillis);
+
+// Код последней ошибки I2C (0 — ошибок нет).
+uint8_t gyroLastError();
+
+// millis() последнего успешного чтения датчика.
+uint32_t gyroLastSampleMs();
+
+// true, если данных нет дольше maxAgeMs (шина не отвечает или зависла).
+inline bool gyroIsStale(uint32_t maxAgeMs) {
+  return (millis() - gyroLastSampleMs()) > maxAgeMs;
+}
 
 // --- ЭКСПОРТИРУЕМЫЕ ПЕРЕМЕННЫЕ ---
 extern float pitchAngle;
-extern float kalmanPitch;
-extern float accelPitch;
-extern float gyroX, gyroY, gyroZ;
-extern float accelX, accelY, accelZ;
-extern float gyroXDrift, gyroYDrift, gyroZDrift;
-extern float gyroPitch, gyroRoll, gyroYaw;
-extern unsigned int timePrev, timeCurrent, timeDelta;
-extern float kalmanPitchUncertainty;
-extern float accelUncertainty;
-extern float gyroUncertainty;
-extern bool imuCalibrated;
