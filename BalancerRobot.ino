@@ -2,15 +2,18 @@
 #include <WebServer.h>
 #include "motor.hpp"
 #include "gyro.hpp"
+#include "servo.hpp"
 
 // web ip:  http://192.168.4.1 (port 80)
 
-
-float IDEAL_ANGLE = -8;       // надо вычислить точнее!
+float IDEAL_ANGLE = -11.7;       // надо вычислить точнее!
 float K_P = 40;
 float K_I = 0;
 float K_D = 0;
-#define DEAD_ZONE_OF_MOTORS 30
+#define ANGLE_ERROR_FOR_INTEGRAL 10
+#define DEAD_ZONE_OF_MOTORS 20
+#define ALPHA_D 0.15
+#define ALPHA_P 0.7
 
 float current_angle = 0;
 
@@ -23,8 +26,14 @@ const char index_html[] PROGMEM = R"rawliteral(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
-    body { font-family: sans-serif; text-align: center; margin-top: 30px; }
-    input { width: 120px; font-size: 18px; text-align: center; margin: 10px 0; }
+    body { font-family: sans-serif; text-align: center; margin-top: 20px; user-select: none; }
+    input { width: 120px; font-size: 18px; text-align: center; margin: 8px 0; }
+    button {
+      width: 240px; height: 65px; font-size: 18px; font-weight: bold;
+      color: white; background-color: #d9534f; border: none; border-radius: 10px;
+      margin-top: 20px; cursor: pointer; touch-action: manipulation;
+    }
+    button:active { background-color: #a94442; transform: scale(0.98); }
   </style>
 </head>
 <body>
@@ -39,49 +48,62 @@ const char index_html[] PROGMEM = R"rawliteral(
     <input type="number" step="any" value="0" onchange="upd('d', this.value)">
   </div>
   <div>Angle: <span id="va">-8</span><br>
-    <input type="number" step="any" value="-8" onchange="upd('a', this.value)">
+    <input type="number" step="any" value="-11.7" onchange="upd('a', this.value)">
   </div>
-  <h3 style="margin-top: 25px;">Current angle: <span id="cur">0</span></h3>
+  
+  <button onclick="openLock()">В НУЛЬ (0°)</button>
+
+  <h3 style="margin-top: 20px;">Current angle: <span id="cur">0</span></h3>
   <script>
     function upd(param, val) {
       document.getElementById('v' + param).innerText = val;
       fetch('/set?' + param + '=' + val);
     }
+    function openLock() {
+      fetch('/servo');
+    }
     setInterval(() => {
       fetch('/angle').then(r => r.text()).then(t => document.getElementById('cur').innerText = t);
-    }, 200);
+    }, 600);
   </script>
 </body>
 </html>
 )rawliteral";
 
-
-
 float GetSpeedFromAngle(float current_angle) {
-    static float previos_angle_error = 0;
-    static float d_t = 0;
-    static float prev_time = millis();
+    static float prev_angle = current_angle;
+    static uint32_t prev_time = micros();
+    static float deriv_comp = 0.0f;
+    static float proport_comp = current_angle;
+
 
     float angle_error = IDEAL_ANGLE - current_angle;
-    
-    float proportional_component = K_P * angle_error;
-    
-    float integral_component = 0;                                                                                         // временно
 
-    float now_time = millis();
-    float derivative_component = K_D * ((angle_error - previos_angle_error) / (now_time - prev_time));
-    previos_angle_error = angle_error;
-    prev_time = now_time;
+    
+    uint32_t now_time = micros();
+    uint32_t d_t = now_time - prev_time;                                                                         // в микросекундах
+    
+    float now_deriv_comp = 0;
+    if (d_t != 0) {
+        now_deriv_comp = - K_D * ((current_angle - prev_angle) / d_t);
+        prev_angle = current_angle;
+        prev_time = now_time;
+        
+        deriv_comp = ALPHA_D * now_deriv_comp + (1 - ALPHA_D) * deriv_comp;
+    }
+    
+    
+    float now_proport_comp = K_P * angle_error;                                                                  // пропорциональная часть
+    proport_comp = ALPHA_P * now_proport_comp + (1 - ALPHA_P) * proport_comp;                              //
 
-    float motor_speed = (proportional_component + integral_component + derivative_component);                            // минус необходим из-за инверсии пинов моторов
-    if (abs(motor_speed) < DEAD_ZONE_OF_MOTORS) {                                                                         // если (|motor_speed| < DEAD_ZONE_OF_MOTORS), просто выключаем мотор, он всё равно не будет крутиться
-        return 0;                                                                                                         //
-    }                                                                                                                     //
+
+    float motor_speed = proport_comp + deriv_comp;
+    if (abs(motor_speed) < DEAD_ZONE_OF_MOTORS) {                                                                // если (|motor_speed| < DEAD_ZONE_OF_MOTORS), просто выключаем мотор, он всё равно не будет крутиться
+        return 0;                                                                                                //
+    }                                                                                                            //
     
     return motor_speed;
 }
-
-
 
 void setup() {
   Serial.begin(115200);
@@ -100,14 +122,17 @@ void setup() {
   server.on("/angle", []() {
     server.send(200, "text/plain", String(current_angle, 2));
   });
+  server.on("/servo", []() {
+    MoveServoToZero();
+    server.send(200, "text/plain", "OK");
+  });
   server.begin(); 
   
   SetupMotors();
+  SetupServo();
   //SetupEncoders();
   gyroInit();
 }
-
-
 
 void loop() {
     server.handleClient();
@@ -115,17 +140,19 @@ void loop() {
     current_angle = calculateAngles();
     float motor_speed = GetSpeedFromAngle(current_angle);
 
+    // На время 350 мс рывка сервопривода не дергаем моторы, чтобы не просаживать питание
+    //if (IsServoActive()) {
+    //    motor_speed = 0;
+    //}
+
     Serial.print(current_angle);
     Serial.print(" ");
     Serial.println(motor_speed);
 
     delay(10);
 
-    //SetMotorsPwm_2(LEFT_MOTOR_IN1, LEFT_MOTOR_IN2, RIGHT_MOTOR_IN3, RIGHT_MOTOR_IN4, &last_trend_right_motor, motor_speed);
+    SetMotorPwm(LEFT_MOTOR_IN1, LEFT_MOTOR_IN2, &last_trend_left_motor, motor_speed);
+    SetMotorPwm(RIGHT_MOTOR_IN3, RIGHT_MOTOR_IN4, &last_trend_right_motor, motor_speed);
 
-    SetMotorPwm(LEFT_MOTOR_IN1, LEFT_MOTOR_IN2, &last_trend_left_motor, motor_speed);                       // временно не motor_speed а ШИМ
-    SetMotorPwm(RIGHT_MOTOR_IN3, RIGHT_MOTOR_IN4, &last_trend_right_motor, motor_speed);                    //
-    
-    //SetMotorSpeed(LEFT_MOTOR_IN1, LEFT_MOTOR_IN2, Wire, enc1, motor_speed, last_trend_left_motor);
-    //SetMotorSpeed(RIGHT_MOTOR_IN3, RIGHT_MOTOR_IN4, Wire1, enc2, motor_speed, last_trend_right_motor);
+    UpdateServo(); // Отпустит серво ровно через 350 мс
 }

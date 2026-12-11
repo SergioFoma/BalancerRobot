@@ -39,7 +39,7 @@ MockGyroSensor gyroSensorObj;
 class Adafruit_LSM6DS3TRC {
 public:
     bool begin_I2C() {
-        Wire.begin();
+        Wire.begin(16,4);
         Wire.setTimeOut(50);
         mySensor.setWire(&Wire);
         

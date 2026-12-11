@@ -9,10 +9,10 @@ void SetupMotors() {
     dacDisable(RIGHT_MOTOR_IN3);                                                      //
     dacDisable(RIGHT_MOTOR_IN4);                                                      //
     
-    ledcAttach(LEFT_MOTOR_IN1, 1000, 8);                                              // инициализация пинов для управления моторами (ставь ~16000Гц для уменьшения скачков тока и тем самым ослабления помех в формуле LdI/dt)
-    ledcAttach(LEFT_MOTOR_IN2, 1000, 8);                                              //
-    ledcAttach(RIGHT_MOTOR_IN3, 1000, 8);                                             //
-    ledcAttach(RIGHT_MOTOR_IN4, 1000, 8);                                             //
+    ledcAttach(LEFT_MOTOR_IN1, 20000, 8);                                              // инициализация пинов для управления моторами (ставь ~16000Гц для уменьшения скачков тока и тем самым ослабления помех в формуле LdI/dt)
+    ledcAttach(LEFT_MOTOR_IN2, 20000, 8);                                              //
+    ledcAttach(RIGHT_MOTOR_IN3, 20000, 8);                                             //
+    ledcAttach(RIGHT_MOTOR_IN4, 20000, 8);                                             //
     
     ledcWrite(LEFT_MOTOR_IN1, LOW);                                                   // удаление возможного мусора из регистров (например после старой программы)
     ledcWrite(LEFT_MOTOR_IN2, LOW);                                                   //
